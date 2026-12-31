@@ -49,6 +49,7 @@ data class InstanceDetail(
     val machine: String?,
     val title: String?,
     val description: String?,
+    val stateReason: String?,
     val autostart: Boolean?,
     val bootmenu: Boolean?,
     val disks: List<DiskInfo>,
@@ -57,6 +58,56 @@ data class InstanceDetail(
     val guestAgentReady: Boolean?,
     val tags: List<String>,
 )
+
+data class Job(
+    val id: String,
+    val kind: String,
+    val label: String,
+    val username: String?,
+    val resourceLabel: String?,
+    val state: String,
+    val phase: String?,
+    val progressDone: Long?,
+    val progressTotal: Long?,
+    val error: String?,
+    val warning: String?,
+    val createdAt: String?,
+    val startedAt: String?,
+    val finishedAt: String?,
+    val cancellable: Boolean,
+)
+
+data class Backup(
+    val uuid: String,
+    val target: String?,
+    val instanceId: Int?,
+    val vmName: String,
+    val vmUuid: String?,
+    val computeName: String?,
+    val state: String,
+    val consistency: String?,
+    val sizeBytes: Long?,
+    val createdAt: String?,
+    val finishedAt: String?,
+    val verifiedAt: String?,
+    val damage: String?,
+)
+
+object JobState {
+    fun label(state: String): String = when (state) {
+        "queued" -> "Queued"
+        "running" -> "Running"
+        "cancelling" -> "Cancelling"
+        "succeeded" -> "Succeeded"
+        "failed" -> "Failed"
+        "cancelled" -> "Cancelled"
+        "uncertain" -> "Uncertain"
+        else -> state.replaceFirstChar { it.uppercase() }
+    }
+
+    fun isActive(state: String): Boolean = state == "queued" || state == "running" || state == "cancelling"
+    fun isProblem(state: String): Boolean = state == "failed" || state == "uncertain"
+}
 
 class ApiException(val status: Int, message: String) : Exception(message)
 
@@ -78,6 +129,15 @@ class WvcClient(
         val body = request("POST", "/computes/$compute/instances/$id/$action/", "{}")
         return WvcJson.parseActionMessage(body)
     }
+
+    suspend fun jobs(): List<Job> =
+        WvcJson.parseJobs(request("GET", "/operations/"))
+
+    suspend fun backups(): List<Backup> =
+        WvcJson.parseBackups(request("GET", "/backups/"))
+
+    suspend fun cancelJob(id: String): Job =
+        WvcJson.parseJob(request("POST", "/operations/$id/cancel/", "{}"))
 
     private suspend fun request(method: String, path: String, body: String? = null): String =
         withContext(Dispatchers.IO) {
@@ -221,6 +281,7 @@ object WvcJson {
             machine = str(o, "machine"),
             title = str(o, "title"),
             description = str(o, "description"),
+            stateReason = o.optJSONObject("state_reason")?.let { str(it, "text") },
             autostart = if (o.has("autostart") && !o.isNull("autostart")) o.optInt("autostart") != 0 else null,
             bootmenu = if (o.has("bootmenu") && !o.isNull("bootmenu")) o.optBoolean("bootmenu") else null,
             disks = disks,
@@ -229,6 +290,75 @@ object WvcJson {
             guestAgentReady = if (o.has("guest_agent_ready") && !o.isNull("guest_agent_ready")) o.optBoolean("guest_agent_ready") else null,
             tags = parseTags(o),
         )
+    }
+
+    fun parseJobs(body: String): List<Job> {
+        val trimmed = body.trim()
+        val arr = if (trimmed.startsWith("[")) JSONArray(trimmed)
+        else (JSONObject(trimmed).optJSONArray("results") ?: JSONArray())
+        val out = ArrayList<Job>(arr.length())
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { out += parseJobObject(it) }
+        }
+        return out
+    }
+
+    fun parseJob(body: String): Job = parseJobObject(JSONObject(body))
+
+    private fun parseJobObject(o: JSONObject): Job {
+        val progressDone = if (o.has("progress_done") && !o.isNull("progress_done")) o.optLong("progress_done") else null
+        val progressTotal = if (o.has("progress_total") && !o.isNull("progress_total")) o.optLong("progress_total") else null
+        return Job(
+            id = o.optString("id", ""),
+            kind = o.optString("kind", ""),
+            label = o.optString("label", o.optString("kind", "Job")),
+            username = str(o, "username"),
+            resourceLabel = str(o, "resource_label"),
+            state = o.optString("state", ""),
+            phase = str(o, "phase"),
+            progressDone = progressDone,
+            progressTotal = progressTotal,
+            error = looseText(o.opt("error")),
+            warning = o.optJSONObject("result")?.let { str(it, "warning") },
+            createdAt = str(o, "created_at"),
+            startedAt = str(o, "started_at"),
+            finishedAt = str(o, "finished_at"),
+            cancellable = o.optBoolean("cancellable", false),
+        )
+    }
+
+    fun parseBackups(body: String): List<Backup> {
+        val trimmed = body.trim()
+        val arr = if (trimmed.startsWith("[")) JSONArray(trimmed)
+        else (JSONObject(trimmed).optJSONArray("results") ?: JSONArray())
+        val out = ArrayList<Backup>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += Backup(
+                uuid = o.optString("uuid", ""),
+                target = str(o, "target"),
+                instanceId = if (o.has("instance") && !o.isNull("instance")) o.optInt("instance") else null,
+                vmName = o.optString("vm_name", ""),
+                vmUuid = str(o, "vm_uuid"),
+                computeName = str(o, "compute_name"),
+                state = o.optString("state", ""),
+                consistency = str(o, "consistency"),
+                sizeBytes = o.optLong("size", 0L).takeIf { it > 0 },
+                createdAt = str(o, "created_at"),
+                finishedAt = str(o, "finished_at"),
+                verifiedAt = str(o, "verified_at"),
+                damage = str(o, "damage"),
+            )
+        }
+        return out
+    }
+
+    private fun looseText(v: Any?): String? = when (v) {
+        null, JSONObject.NULL -> null
+        is String -> v.trim().ifEmpty { null }
+        is JSONArray -> (0 until v.length()).mapNotNull { i -> v.optString(i).trim().ifEmpty { null } }
+            .joinToString(" · ").ifEmpty { null }
+        else -> v.toString().trim().ifEmpty { null }
     }
 
     fun parseActionMessage(body: String): String {

@@ -5,8 +5,10 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurumworks.webvirtcloud.data.ApiException
+import com.aurumworks.webvirtcloud.data.Backup
 import com.aurumworks.webvirtcloud.data.InstanceDetail
 import com.aurumworks.webvirtcloud.data.InstanceSummary
+import com.aurumworks.webvirtcloud.data.Job
 import com.aurumworks.webvirtcloud.data.WvcClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -19,6 +21,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
+
+data class AlertsState(
+    val jobs: List<Job> = emptyList(),
+    val backups: List<Backup> = emptyList(),
+    val backupsForbidden: Boolean = false,
+    val backupsLoaded: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
 
 class WvcViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("wvc_prefs", Context.MODE_PRIVATE)
@@ -36,6 +47,9 @@ class WvcViewModel(app: Application) : AndroidViewModel(app) {
     val error = MutableStateFlow<String?>(null)
     val message = MutableStateFlow<String?>(null)
     val selectedId = MutableStateFlow<Int?>(null)
+    val showAlerts = MutableStateFlow(false)
+    val consoleTarget = MutableStateFlow<InstanceSummary?>(null)
+    val alerts = MutableStateFlow(AlertsState())
 
     init {
         viewModelScope.launch {
@@ -69,6 +83,9 @@ class WvcViewModel(app: Application) : AndroidViewModel(app) {
                 loaded.value = false
                 details.value = emptyMap()
                 instances.value = emptyList()
+                alerts.value = AlertsState()
+                showAlerts.value = false
+                consoleTarget.value = null
                 showSetup.value = false
                 onSuccess()
                 refresh()
@@ -89,7 +106,73 @@ class WvcViewModel(app: Application) : AndroidViewModel(app) {
         loaded.value = false
         selectedId.value = null
         showSetup.value = false
+        showAlerts.value = false
+        consoleTarget.value = null
+        alerts.value = AlertsState()
         error.value = null
+    }
+
+    fun openConsole(inst: InstanceSummary) {
+        consoleTarget.value = inst
+    }
+
+    fun closeConsole() {
+        consoleTarget.value = null
+    }
+
+    fun loadAlerts() {
+        if (alerts.value.loading) return
+        viewModelScope.launch {
+            val c = client() ?: return@launch
+            alerts.value = alerts.value.copy(loading = true, error = null)
+            var jobs = alerts.value.jobs
+            var backups = alerts.value.backups
+            var forbidden = alerts.value.backupsForbidden
+            var backupsLoaded = alerts.value.backupsLoaded
+            var error: String? = null
+
+            val jobsRes = runCatching { c.jobs() }
+            jobsRes.getOrNull()?.let { jobs = it }
+            jobsRes.exceptionOrNull()?.let { error = friendly(it) }
+
+            val backupsRes = runCatching { c.backups() }
+            backupsRes.getOrNull()?.let {
+                backups = it
+                backupsLoaded = true
+                forbidden = false
+            }
+            backupsRes.exceptionOrNull()?.let { e ->
+                if ((e as? ApiException)?.status == 403) {
+                    forbidden = true
+                    backupsLoaded = false
+                    backups = emptyList()
+                } else if (error == null) {
+                    error = friendly(e)
+                }
+            }
+
+            alerts.value = AlertsState(
+                jobs = jobs,
+                backups = backups,
+                backupsForbidden = forbidden,
+                backupsLoaded = backupsLoaded,
+                loading = false,
+                error = error,
+            )
+        }
+    }
+
+    fun cancelJob(id: String) {
+        viewModelScope.launch {
+            try {
+                client()?.cancelJob(id)
+                message.value = "Cancel requested"
+                delay(500)
+                loadAlerts()
+            } catch (e: Exception) {
+                message.value = friendly(e)
+            }
+        }
     }
 
     fun refresh(silent: Boolean = false) {
@@ -182,7 +265,7 @@ class WvcViewModel(app: Application) : AndroidViewModel(app) {
         else -> "Done"
     }
 
-    private fun friendly(e: Exception): String = when (e) {
+    private fun friendly(e: Throwable): String = when (e) {
         is ApiException -> e.message ?: "Request failed (HTTP ${e.status})"
         is IOException -> "Could not reach server: ${e.message ?: "network error"}"
         else -> e.message ?: "Unexpected error"

@@ -6,7 +6,7 @@ VMs and control their power from your phone.
 Built with Kotlin + Jetpack Compose. Talks to the WebVirtCloud REST API (`/api/v1/`) with an API token
 (`Authorization: Token wvc_...`).
 
-## Features (v0.1.0)
+## Features (v0.2.0)
 
 - Connect to any panel with its URL + an API token (Profile → API Tokens on the WebVirtCloud web UI)
 - VM list with live state, vCPU / RAM, primary IPv4, tags and a search box
@@ -15,13 +15,17 @@ Built with Kotlin + Jetpack Compose. Talks to the WebVirtCloud REST API (`/api/v
 - Power actions, matching WebVirtCloud's state rules: Start, Shut down, Reboot, Force off,
   Suspend, Resume — destructive ones ask for confirmation first
 - Auto-refresh (list every 15 s, open VM every 5 s) and pull-free manual refresh
-- Open the VM's noVNC web console in the browser
+- Built-in console: opens the VM's noVNC / serial console in an in-app WebView
+  (if the panel session has expired, log in once on the page it shows)
+- Alerts view: faulted VMs (libvirt fault reasons), failed/missing/damaged backups (superuser),
+  recent jobs with state filters, progress, error messages and Cancel for cancellable jobs
 - Dark UI, adaptive icon, minSdk 26
 
 ## Screenshots
 
 ![VM list](docs/screenshot-list.png)
 ![VM detail](docs/screenshot-detail.png)
+![Alerts](docs/screenshot-alerts.png)
 
 ## Build
 
@@ -53,8 +57,9 @@ The APK lands in `app/build/outputs/apk/release/app-release.apk`.
 - The API token is kept in the app's private SharedPreferences (not synced, backup disabled).
 - Cleartext (`http://`) server URLs are allowed so plain-LAN panels work; prefer HTTPS.
 - Creating/deleting VMs, snapshots, storage and network management are not in the app yet.
-- The web console button opens the panel's noVNC page in your browser, which needs a logged-in
-  browser session.
+- The in-app console uses a WebView with its own cookie jar: if you are not signed in to the panel
+  there, it shows the panel's login page once; after that the console opens directly.
+- The backups list endpoint requires a superuser token; regular users see their own jobs only.
 
 ## Development
 

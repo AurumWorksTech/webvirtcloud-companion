@@ -1,5 +1,6 @@
 package com.aurumworks.webvirtcloud
 
+import com.aurumworks.webvirtcloud.data.JobState
 import com.aurumworks.webvirtcloud.data.VmStatus
 import com.aurumworks.webvirtcloud.data.WvcClient
 import com.aurumworks.webvirtcloud.data.WvcJson
@@ -96,5 +97,79 @@ class WvcJsonTest {
         assertEquals("poweron command send", WvcJson.parseActionMessage("{\"status\": \"poweron command send\", \"messages\": []}"))
         assertEquals("a · b", WvcJson.parseActionMessage("{\"status\": \"x\", \"messages\": [\"a\", \"b\"]}"))
         assertEquals("OK", WvcJson.parseActionMessage(""))
+    }
+
+    @Test fun parsesPaginatedJobs() {
+        val body = """
+            {"count": 3, "next": null, "previous": null, "results": [
+              {"id": "job-1", "kind": "backup.create", "label": "Back up a VM", "username": "cameron",
+               "resource": "instance:1", "resource_label": "debian-web", "state": "failed", "phase": "",
+               "progress_done": null, "progress_total": null, "result": {}, "error": "The target has no free space",
+               "created_at": "2026-12-30T19:00:00-05:00", "started_at": "2026-12-30T19:00:01-05:00",
+               "finished_at": "2026-12-30T19:00:10-05:00", "cancel_requested": false, "cancellable": false},
+              {"id": "job-2", "kind": "instance.migrate", "label": "Migrate a VM", "username": null,
+               "resource_label": "win11", "state": "running", "phase": "Copying disks",
+               "progress_done": 40, "progress_total": 100, "result": {}, "error": [],
+               "created_at": "2026-12-30T19:05:00-05:00", "cancellable": true}
+            ]}
+        """.trimIndent()
+        val jobs = WvcJson.parseJobs(body)
+        assertEquals(2, jobs.size)
+        assertEquals("job-1", jobs[0].id)
+        assertEquals("Back up a VM", jobs[0].label)
+        assertEquals("failed", jobs[0].state)
+        assertEquals("The target has no free space", jobs[0].error)
+        assertEquals(false, jobs[0].cancellable)
+        assertEquals("job-2", jobs[1].id)
+        assertEquals("Copying disks", jobs[1].phase)
+        assertEquals(40L, jobs[1].progressDone)
+        assertEquals(100L, jobs[1].progressTotal)
+        assertNull(jobs[1].username)
+        assertNull(jobs[1].error)
+        assertTrue(jobs[1].cancellable)
+        assertTrue(JobState.isActive("running"))
+        assertTrue(JobState.isProblem("failed"))
+        assertFalse(JobState.isActive("succeeded"))
+    }
+
+    @Test fun parsesJobArrayAndCancelResponse() {
+        val arr = """[{"id": "j", "kind": "backup.verify", "label": "Verify a backup", "state": "succeeded", "cancellable": false}]"""
+        val jobs = WvcJson.parseJobs(arr)
+        assertEquals(1, jobs.size)
+        val one = WvcJson.parseJob("""{"id": "j", "kind": "backup.verify", "label": "Verify a backup", "state": "cancelling", "cancellable": false, "error": null}""")
+        assertEquals("cancelling", one.state)
+        assertNull(one.error)
+    }
+
+    @Test fun parsesBackups() {
+        val body = """
+            [{"uuid": "b-1", "target": "default", "instance": 2, "vm_uuid": "aaa", "vm_name": "win11",
+              "compute_name": "kvm1", "created_at": "2026-12-30T10:00:00Z", "finished_at": null,
+              "state": "failed", "consistency": "offline", "size": 0, "files": [], "operation": null,
+              "verified_at": null, "damage": "The disk file is missing."},
+             {"uuid": "b-2", "target": "backup", "instance": null, "vm_uuid": "bbb", "vm_name": "old",
+              "compute_name": "kvm1", "created_at": "2026-12-29T10:00:00Z", "state": "ready",
+              "consistency": "frozen", "size": 1073741824, "damage": ""}]
+        """.trimIndent()
+        val b = WvcJson.parseBackups(body)
+        assertEquals(2, b.size)
+        assertEquals("failed", b[0].state)
+        assertEquals(2, b[0].instanceId)
+        assertEquals("The disk file is missing.", b[0].damage)
+        assertNull(b[0].sizeBytes)
+        assertEquals("ready", b[1].state)
+        assertNull(b[1].instanceId)
+        assertEquals(1073741824L, b[1].sizeBytes)
+        assertNull(b[1].damage)
+    }
+
+    @Test fun parsesStateReason() {
+        val body = """{"id": 3, "compute": 2, "name": "test-vm", "uuid": "u", "status": 3,
+            "state_reason": {"state": 3, "reason": 1, "text": "Paused by a disk error"}}"""
+        val d = WvcJson.parseDetail(body)
+        assertEquals(3, d.status)
+        assertEquals("Paused by a disk error", d.stateReason)
+        val ok = WvcJson.parseDetail("""{"id": 1, "compute": 1, "name": "x", "uuid": "u", "status": 1, "state_reason": null}""")
+        assertNull(ok.stateReason)
     }
 }
