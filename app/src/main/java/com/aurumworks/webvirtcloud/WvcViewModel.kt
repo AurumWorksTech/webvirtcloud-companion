@@ -106,6 +106,12 @@ class WvcViewModel(app: Application) : AndroidViewModel(app) {
             loggingIn.value = true
             error.value = null
             try {
+                val debuggable = (getApplication<Application>().applicationInfo.flags and
+                    android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                if (!debuggable && WvcClient.normalizeBase(rawUrl).startsWith("http://")) {
+                    error.value = "HTTPS is required — plain http:// server URLs are not allowed"
+                    return@launch
+                }
                 val c = WvcClient(rawUrl, rawToken.trim())
                 c.listInstances() // validates URL and token
                 serverUrl.value = c.baseUrl

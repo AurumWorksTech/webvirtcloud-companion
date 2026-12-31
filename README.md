@@ -59,7 +59,9 @@ The APK lands in `app/build/outputs/apk/release/app-release.apk`.
 ## Notes / limitations
 
 - The API token is kept in the app's private SharedPreferences (not synced, backup disabled).
-- Cleartext (`http://`) server URLs are allowed so plain-LAN panels work; prefer HTTPS.
+- Release builds require HTTPS: cleartext (`http://`) server URLs are blocked at the platform
+  level (`usesCleartextTraffic="false"`) and rejected with a clear error. Debug builds still allow
+  `http://` so the local mock panel works.
 - Creating/deleting VMs, snapshots, storage and network management are not in the app yet.
 - Console layout fix: Android WebView reports `100dvh` as supported but resolves it to 0, which
   collapsed WebVirtCloud's console container and left the noVNC canvas 0x0 (status green, no
@@ -74,3 +76,7 @@ The APK lands in `app/build/outputs/apk/release/app-release.apk`.
 ## Development
 
     tools/mock_wvc.py 8787   # tiny fake panel API for testing (token: testtoken)
+
+## License
+
+MIT — see [LICENSE](LICENSE).
