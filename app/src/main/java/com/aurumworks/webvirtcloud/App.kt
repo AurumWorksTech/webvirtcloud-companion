@@ -1035,7 +1035,12 @@ private fun ConsoleScreen(vm: WvcViewModel, inst: InstanceSummary) {
                                         val stillLogin = if (login) true else if (onConsole) false else ui.loginShown
                                         ui = ui.copy(loading = false, url = url, loginShown = stillLogin)
                                         CookieManager.getInstance().flush()
-                                        if (onConsole) view.scrollTo(0, 0)
+                                        if (onConsole) {
+                                            view.scrollTo(0, 0)
+                                            // Android WebView reports 100dvh as supported but resolves it to 0,
+                                            // collapsing the console's flex container (noVNC canvas ends 0x0).
+                                            view.evaluateJavascript(CONSOLE_FIX_JS, null)
+                                        }
                                         if (!login && !onConsole && stillLogin) {
                                             // signed in, but the panel did not send us back to the console: go there once
                                             ui = ui.copy(loginShown = false)
@@ -1128,6 +1133,22 @@ private fun ConsoleScreen(vm: WvcViewModel, inst: InstanceSummary) {
         }
     }
 }
+
+private val CONSOLE_FIX_JS = """
+(function () {
+  var wrap = document.querySelector('body > div[style*="100dvh"]');
+  if (!wrap) return;
+  function fix() {
+    var h = window.innerHeight || document.documentElement.clientHeight;
+    if (h > 0) wrap.style.height = h + 'px';
+  }
+  fix();
+  setTimeout(fix, 100);
+  setTimeout(fix, 500);
+  setTimeout(fix, 1500);
+  window.addEventListener('resize', fix);
+})();
+""".trimIndent()
 
 private data class ConsoleUi(
     val loading: Boolean = true,

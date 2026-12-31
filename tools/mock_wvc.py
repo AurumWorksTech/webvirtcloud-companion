@@ -155,7 +155,7 @@ pre{font-size:14px;line-height:1.35}</style></head><body>
 <pre id="c">booting mock guest...
 mock webvirtcloud console page
 loaded inside the app WebView</pre>
-<script>setTimeout(()=>{document.getElementById('c').textContent+="\\n\\n[connected] mock VNC session OK";},600);</script>
+<script>setTimeout(()=>{document.getElementById('c').textContent+="\n\n[connected] mock VNC session OK";},600);</script>
 </body></html>"""
 
 

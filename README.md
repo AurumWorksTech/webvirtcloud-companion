@@ -6,7 +6,7 @@ VMs and control their power from your phone.
 Built with Kotlin + Jetpack Compose. Talks to the WebVirtCloud REST API (`/api/v1/`) with an API token
 (`Authorization: Token wvc_...`).
 
-## Features (v0.3.0)
+## Features (v0.3.1)
 
 - Connect to any panel with its URL + an API token (Profile → API Tokens on the WebVirtCloud web UI)
 - VM list with live state, vCPU / RAM, primary IPv4, tags and a search box
@@ -61,6 +61,9 @@ The APK lands in `app/build/outputs/apk/release/app-release.apk`.
 - The API token is kept in the app's private SharedPreferences (not synced, backup disabled).
 - Cleartext (`http://`) server URLs are allowed so plain-LAN panels work; prefer HTTPS.
 - Creating/deleting VMs, snapshots, storage and network management are not in the app yet.
+- Console layout fix: Android WebView reports `100dvh` as supported but resolves it to 0, which
+  collapsed WebVirtCloud's console container and left the noVNC canvas 0x0 (status green, no
+  picture). The console screen injects a small script that pins the container to `window.innerHeight`.
 - The in-app console uses a WebView with its own cookie jar: if you are not signed in to the panel
   there, it shows the panel's login page once (the banner says so); after that the console opens
   directly and the session is kept between launches.
