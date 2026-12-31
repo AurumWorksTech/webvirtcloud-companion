@@ -93,6 +93,59 @@ data class Backup(
     val damage: String?,
 )
 
+data class ComputeSummary(
+    val id: Int,
+    val name: String,
+    val hostname: String,
+    val connType: String,
+    val login: String?,
+    val details: String?,
+    val migrationAddress: String?,
+    val migrationTls: Boolean,
+    val tags: List<String>,
+)
+
+data class StoragePool(
+    val name: String,
+    val active: Boolean,
+    val type: String?,
+    val sizeBytes: Long?,
+    val volumeCount: Int?,
+)
+
+data class VolumeInfo(
+    val name: String,
+    val type: String?,
+    val sizeBytes: Long?,
+    val allocationBytes: Long?,
+    val path: String?,
+)
+
+data class StorageDetail(
+    val active: Boolean,
+    val sizeBytes: Long?,
+    val freeBytes: Long?,
+    val status: String?,
+    val path: String?,
+    val type: String?,
+    val autostart: Boolean,
+    val volumes: List<VolumeInfo>,
+)
+
+data class NetworkInfo(
+    val name: String,
+    val active: Boolean,
+    val device: String?,
+    val forward: String?,
+)
+
+data class InterfaceInfo(
+    val name: String,
+    val type: String?,
+    val state: String?,
+    val mac: String?,
+)
+
 object JobState {
     fun label(state: String): String = when (state) {
         "queued" -> "Queued"
@@ -129,6 +182,21 @@ class WvcClient(
         val body = request("POST", "/computes/$compute/instances/$id/$action/", "{}")
         return WvcJson.parseActionMessage(body)
     }
+
+    suspend fun computes(): List<ComputeSummary> =
+        WvcJson.parseComputes(request("GET", "/computes/"))
+
+    suspend fun computeStorages(computeId: Int): List<StoragePool> =
+        WvcJson.parseStorages(request("GET", "/computes/$computeId/storages/"))
+
+    suspend fun storageDetail(computeId: Int, pool: String): StorageDetail =
+        WvcJson.parseStorageDetail(request("GET", "/computes/$computeId/storages/${pathSegment(pool)}/"))
+
+    suspend fun computeNetworks(computeId: Int): List<NetworkInfo> =
+        WvcJson.parseNetworks(request("GET", "/computes/$computeId/networks/"))
+
+    suspend fun computeInterfaces(computeId: Int): List<InterfaceInfo> =
+        WvcJson.parseInterfaces(request("GET", "/computes/$computeId/interfaces/"))
 
     suspend fun jobs(): List<Job> =
         WvcJson.parseJobs(request("GET", "/operations/"))
@@ -174,6 +242,9 @@ class WvcClient(
             if (!s.startsWith("http://") && !s.startsWith("https://")) s = "https://$s"
             return s
         }
+
+        fun pathSegment(raw: String): String =
+            java.net.URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
     }
 }
 
@@ -290,6 +361,119 @@ object WvcJson {
             guestAgentReady = if (o.has("guest_agent_ready") && !o.isNull("guest_agent_ready")) o.optBoolean("guest_agent_ready") else null,
             tags = parseTags(o),
         )
+    }
+
+    fun parseComputes(body: String): List<ComputeSummary> {
+        val arr = arrayOrResults(body)
+        val out = ArrayList<ComputeSummary>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += ComputeSummary(
+                id = o.optInt("id", 0),
+                name = o.optString("name", ""),
+                hostname = o.optString("hostname", ""),
+                connType = when (o.optInt("type", 0)) {
+                    1 -> "TCP"
+                    2 -> "SSH"
+                    3 -> "TLS"
+                    4 -> "SOCK"
+                    else -> "?"
+                },
+                login = str(o, "login"),
+                details = str(o, "details"),
+                migrationAddress = str(o, "migration_address"),
+                migrationTls = o.optBoolean("migration_tls", false),
+                tags = parseTags(o),
+            )
+        }
+        return out
+    }
+
+    fun parseStorages(body: String): List<StoragePool> {
+        val arr = arrayOrResults(body)
+        val out = ArrayList<StoragePool>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += StoragePool(
+                name = o.optString("name", ""),
+                active = boolish(o.opt("status")),
+                type = str(o, "type"),
+                sizeBytes = o.optLong("size", 0L).takeIf { it > 0 },
+                volumeCount = if (o.has("volumes") && !o.isNull("volumes")) o.optInt("volumes") else null,
+            )
+        }
+        return out
+    }
+
+    fun parseStorageDetail(body: String): StorageDetail {
+        val o = JSONObject(body)
+        val vols = ArrayList<VolumeInfo>()
+        o.optJSONArray("volumes")?.let { a ->
+            for (i in 0 until a.length()) {
+                val v = a.optJSONObject(i) ?: continue
+                vols += VolumeInfo(
+                    name = v.optString("name", ""),
+                    type = str(v, "type"),
+                    sizeBytes = v.optLong("size", 0L).takeIf { it > 0 },
+                    allocationBytes = v.optLong("allocation", 0L).takeIf { it > 0 },
+                    path = str(v, "path"),
+                )
+            }
+        }
+        return StorageDetail(
+            active = boolish(o.opt("state")) || boolish(o.opt("status")),
+            sizeBytes = o.optLong("size", 0L).takeIf { it > 0 },
+            freeBytes = if (o.has("free") && !o.isNull("free")) o.optLong("free") else null,
+            status = str(o, "status"),
+            path = str(o, "path"),
+            type = str(o, "type"),
+            autostart = o.optBoolean("autostart", false),
+            volumes = vols,
+        )
+    }
+
+    fun parseNetworks(body: String): List<NetworkInfo> {
+        val arr = arrayOrResults(body)
+        val out = ArrayList<NetworkInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += NetworkInfo(
+                name = o.optString("name", ""),
+                active = boolish(o.opt("status")),
+                device = str(o, "device"),
+                forward = str(o, "forward"),
+            )
+        }
+        return out
+    }
+
+    fun parseInterfaces(body: String): List<InterfaceInfo> {
+        val arr = arrayOrResults(body)
+        val out = ArrayList<InterfaceInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out += InterfaceInfo(
+                name = o.optString("name", ""),
+                type = str(o, "type"),
+                state = str(o, "state"),
+                mac = str(o, "mac"),
+            )
+        }
+        return out
+    }
+
+    private fun arrayOrResults(body: String): JSONArray {
+        val trimmed = body.trim()
+        return if (trimmed.startsWith("[")) JSONArray(trimmed)
+        else (JSONObject(trimmed).optJSONArray("results") ?: JSONArray())
+    }
+
+    private fun boolish(v: Any?): Boolean = when (v) {
+        null, JSONObject.NULL -> false
+        is Boolean -> v
+        is Number -> v.toInt() != 0
+        is String -> v.equals("true", true) || v == "1" || v.equals("active", true) || v.equals("running", true)
+        else -> false
     }
 
     fun parseJobs(body: String): List<Job> {

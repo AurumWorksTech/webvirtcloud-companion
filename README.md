@@ -6,7 +6,7 @@ VMs and control their power from your phone.
 Built with Kotlin + Jetpack Compose. Talks to the WebVirtCloud REST API (`/api/v1/`) with an API token
 (`Authorization: Token wvc_...`).
 
-## Features (v0.2.0)
+## Features (v0.3.0)
 
 - Connect to any panel with its URL + an API token (Profile → API Tokens on the WebVirtCloud web UI)
 - VM list with live state, vCPU / RAM, primary IPv4, tags and a search box
@@ -15,8 +15,11 @@ Built with Kotlin + Jetpack Compose. Talks to the WebVirtCloud REST API (`/api/v
 - Power actions, matching WebVirtCloud's state rules: Start, Shut down, Reboot, Force off,
   Suspend, Resume — destructive ones ask for confirmation first
 - Auto-refresh (list every 15 s, open VM every 5 s) and pull-free manual refresh
-- Built-in console: opens the VM's noVNC / serial console in an in-app WebView
-  (if the panel session has expired, log in once on the page it shows)
+- Built-in console: opens the VM's noVNC / serial console in an in-app WebView; if the panel
+  session has expired it shows the panel sign-in page once (with a banner explaining why), keeps
+  the session cookie, and offers an "Open in browser" fallback
+- Computes tab: hosts (connection/login/tags), storage pools with capacity and usage bars,
+  volumes, networks and interfaces (needs a superuser API token)
 - Alerts view: faulted VMs (libvirt fault reasons), failed/missing/damaged backups (superuser),
   recent jobs with state filters, progress, error messages and Cancel for cancellable jobs
 - Dark UI, adaptive icon, minSdk 26
@@ -26,6 +29,7 @@ Built with Kotlin + Jetpack Compose. Talks to the WebVirtCloud REST API (`/api/v
 ![VM list](docs/screenshot-list.png)
 ![VM detail](docs/screenshot-detail.png)
 ![Alerts](docs/screenshot-alerts.png)
+![Computes](docs/screenshot-computes.png)
 
 ## Build
 
@@ -58,7 +62,10 @@ The APK lands in `app/build/outputs/apk/release/app-release.apk`.
 - Cleartext (`http://`) server URLs are allowed so plain-LAN panels work; prefer HTTPS.
 - Creating/deleting VMs, snapshots, storage and network management are not in the app yet.
 - The in-app console uses a WebView with its own cookie jar: if you are not signed in to the panel
-  there, it shows the panel's login page once; after that the console opens directly.
+  there, it shows the panel's login page once (the banner says so); after that the console opens
+  directly and the session is kept between launches.
+- Computes, storage pools, networks and interfaces are only available with an API token from a
+  WebVirtCloud administrator (superuser) account; regular tokens still see and control their VMs.
 - The backups list endpoint requires a superuser token; regular users see their own jobs only.
 
 ## Development

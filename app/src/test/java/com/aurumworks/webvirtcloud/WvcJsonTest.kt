@@ -172,4 +172,66 @@ class WvcJsonTest {
         val ok = WvcJson.parseDetail("""{"id": 1, "compute": 1, "name": "x", "uuid": "u", "status": 1, "state_reason": null}""")
         assertNull(ok.stateReason)
     }
+
+    @Test fun parsesComputes() {
+        val body = """[{"id": 1, "name": "kvm1", "hostname": "10.22.4.3", "login": "cameron", "password": "",
+            "type": 2, "details": "x86_64 host", "migration_address": "10.22.4.3", "migration_tls": false,
+            "tags": ["prod"]}]"""
+        val list = WvcJson.parseComputes(body)
+        assertEquals(1, list.size)
+        assertEquals("kvm1", list[0].name)
+        assertEquals("SSH", list[0].connType)
+        assertEquals("10.22.4.3", list[0].hostname)
+        assertEquals(listOf("prod"), list[0].tags)
+        assertEquals("TCP", WvcJson.parseComputes("""[{"id":1,"name":"a","hostname":"h","type":1}]""")[0].connType)
+        assertEquals("SOCK", WvcJson.parseComputes("""[{"id":1,"name":"a","hostname":"h","type":4}]""")[0].connType)
+    }
+
+    @Test fun parsesStoragesAndPoolDetail() {
+        val pools = WvcJson.parseStorages("""[{"name": "default", "status": 1, "type": "dir", "size": 107374182400, "volumes": 2},
+            {"name": "isos", "status": 0, "type": "dir", "size": 0, "volumes": null}]""")
+        assertEquals(2, pools.size)
+        assertTrue(pools[0].active)
+        assertEquals("dir", pools[0].type)
+        assertEquals(2, pools[0].volumeCount)
+        assertFalse(pools[1].active)
+        assertNull(pools[1].sizeBytes)
+        assertNull(pools[1].volumeCount)
+
+        val d = WvcJson.parseStorageDetail("""{"state": 1, "size": 107374182400, "free": 64424509440, "status": "Running",
+            "path": "/var/lib/libvirt/images", "type": "dir", "autostart": true,
+            "volumes": [{"name": "debian-web.qcow2", "size": 42949672960, "allocation": 12884901888,
+                         "type": "qcow2", "path": "/var/lib/libvirt/images/debian-web.qcow2"}]}""")
+        assertTrue(d.active)
+        assertEquals(107374182400L, d.sizeBytes)
+        assertEquals(64424509440L, d.freeBytes)
+        assertEquals("Running", d.status)
+        assertEquals("/var/lib/libvirt/images", d.path)
+        assertTrue(d.autostart)
+        assertEquals(1, d.volumes.size)
+        assertEquals("debian-web.qcow2", d.volumes[0].name)
+        assertEquals(42949672960L, d.volumes[0].sizeBytes)
+        val stopped = WvcJson.parseStorageDetail("""{"state": 0, "size": 0, "free": 0, "status": "Inactive",
+            "path": "/iso", "type": "dir", "autostart": false, "volumes": null}""")
+        assertFalse(stopped.active)
+        assertTrue(stopped.volumes.isEmpty())
+        assertNull(stopped.sizeBytes)
+    }
+
+    @Test fun parsesNetworksAndInterfaces() {
+        val nets = WvcJson.parseNetworks("""[{"name": "default", "status": "True", "device": "virbr0", "forward": "nat"},
+            {"name": "lan", "status": "False", "device": "br0", "forward": null}]""")
+        assertEquals(2, nets.size)
+        assertTrue(nets[0].active)
+        assertEquals("virbr0", nets[0].device)
+        assertEquals("nat", nets[0].forward)
+        assertFalse(nets[1].active)
+        assertNull(nets[1].forward)
+
+        val ifs = WvcJson.parseInterfaces("""[{"name": "eth0", "type": "ethernet", "state": "up", "mac": "aa:bb:cc:dd:ee:ff"}]""")
+        assertEquals(1, ifs.size)
+        assertEquals("eth0", ifs[0].name)
+        assertEquals("up", ifs[0].state)
+        assertTrue(WvcClient.pathSegment("a b").contains("a%20b"))
+    }
 }

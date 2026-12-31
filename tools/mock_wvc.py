@@ -95,6 +95,59 @@ VMS = {
 SUMMARY_KEYS = ["id", "compute", "name", "uuid", "is_template", "protected", "created", "drbd", "tags"]
 NEXT_STATE = {"poweron": 1, "poweroff": 5, "forceoff": 5, "powercycle": 1, "suspend": 3, "resume": 1}
 
+COMPUTES = [
+    {"id": 1, "name": "kvm1", "hostname": "10.22.4.3", "login": "cameron", "type": 2,
+     "details": "x86_64 host", "migration_address": "10.22.4.3", "migration_tls": False, "tags": ["prod"]},
+    {"id": 2, "name": "kvm2", "hostname": "10.22.4.4", "login": "cameron", "type": 2,
+     "details": None, "migration_address": "", "migration_tls": True, "tags": []},
+]
+
+STORAGES = {
+    1: [
+        {"name": "default", "status": 1, "type": "dir", "size": 107374182400, "volumes": 2},
+        {"name": "isos", "status": 0, "type": "dir", "size": 0, "volumes": None},
+        {"name": "backup", "status": 1, "type": "nfs", "size": 2199023255552, "volumes": 12},
+    ],
+    2: [],
+}
+
+STORAGE_DETAILS = {
+    "default": {"state": 1, "size": 107374182400, "free": 64424509440, "status": "Running",
+                "path": "/var/lib/libvirt/images", "type": "dir", "autostart": True,
+                "volumes": [
+                    {"name": "debian-web.qcow2", "size": 42949672960, "allocation": 12884901888,
+                     "type": "qcow2", "path": "/var/lib/libvirt/images/debian-web.qcow2"},
+                    {"name": "win11.qcow2", "size": 107374182400, "allocation": 42949672960,
+                     "type": "qcow2", "path": "/var/lib/libvirt/images/win11.qcow2"},
+                ]},
+    "isos": {"state": 0, "size": 0, "free": 0, "status": "Inactive", "path": "/var/lib/libvirt/iso",
+             "type": "dir", "autostart": False, "volumes": None},
+    "backup": {"state": 1, "size": 2199023255552, "free": 1319413953331, "status": "Running",
+               "path": "nfs:/backup", "type": "nfs", "autostart": True, "volumes": []},
+}
+
+NETWORKS = {
+    1: [{"name": "default", "status": "True", "device": "virbr0", "forward": "nat"},
+        {"name": "lan", "status": "False", "device": "br0", "forward": None}],
+    2: [],
+}
+
+INTERFACES = {
+    1: [{"name": "lo", "type": "loopback", "state": "unknown", "mac": "00:00:00:00:00:00"},
+        {"name": "eth0", "type": "ethernet", "state": "up", "mac": "aa:bb:cc:dd:ee:ff"}],
+    2: [],
+}
+
+LOGIN_HTML = b"""<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebVirtCloud - Sign in</title><style>body{background:#1a1b26;color:#c0caf5;font-family:sans-serif;padding:24px}
+input,button{font-size:16px;padding:10px;margin:6px 0;width:100%}form{max-width:360px;margin:8vh auto}</style></head>
+<body><form method="post" action="/accounts/login/">
+<h2>Mock WebVirtCloud sign in</h2>
+<input type="hidden" name="next" value="{next}">
+<input name="username" placeholder="username">
+<input name="password" type="password" placeholder="password">
+<button type="submit">Sign in</button></form></body></html>"""
+
 CONSOLE_HTML = b"""<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mock console</title><style>
 body{margin:0;background:#000;color:#9ece6a;font-family:monospace;display:flex;align-items:center;justify-content:center;height:100vh}
@@ -128,7 +181,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         log(f"GET {self.path} auth={self.headers.get('Authorization')}")
+        if self.path.startswith("/accounts/login"):
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(self.path).query)
+            nxt = (q.get("next") or [""])[0]
+            body = LOGIN_HTML.replace(b"{next}", nxt.encode())
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path.startswith("/console/"):
+            if "sessionid=ok" not in (self.headers.get("Cookie") or ""):
+                from urllib.parse import urlparse
+                self.send_response(302)
+                self.send_header("Location", "/accounts/login/?next=" + urlparse(self.path).path)
+                self.end_headers()
+                return
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(CONSOLE_HTML)))
@@ -137,6 +207,28 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.authed():
             return self.reply(401, {"detail": "Authentication credentials were not provided."})
+        if self.path.startswith("/api/v1/computes/"):
+            seg = [s for s in self.path.split("?")[0].split("/") if s]
+            # /api/v1/computes/
+            if seg == ["api", "v1", "computes"]:
+                return self.reply(200, COMPUTES)
+            # /api/v1/computes/<id>/<sub>/...
+            if len(seg) >= 5:
+                cid = int(seg[3])
+                sub = seg[4]
+                if len(seg) == 5:
+                    if sub == "storages":
+                        return self.reply(200, STORAGES.get(cid, []))
+                    if sub == "networks":
+                        return self.reply(200, NETWORKS.get(cid, []))
+                    if sub == "interfaces":
+                        return self.reply(200, INTERFACES.get(cid, []))
+                if len(seg) == 6 and sub == "storages":
+                    pool = seg[5]
+                    if pool in STORAGE_DETAILS:
+                        return self.reply(200, STORAGE_DETAILS[pool])
+                    return self.reply(404, {"detail": "Not found."})
+            return self.reply(404, {"detail": "Not found."})
         if self.path.startswith("/api/v1/instances/"):
             return self.reply(200, [
                 {**{k: v[k] for k in SUMMARY_KEYS if k in v}, "protected": False,
@@ -157,8 +249,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
-        self.rfile.read(length)
+        raw = self.rfile.read(length)
         log(f"POST {self.path} auth={self.headers.get('Authorization')}")
+        if self.path.startswith("/accounts/login"):
+            from urllib.parse import parse_qs
+            form = parse_qs(raw.decode(errors="replace"))
+            nxt = (form.get("next") or ["/"])[0] or "/"
+            self.send_response(302)
+            self.send_header("Set-Cookie", "sessionid=ok; Path=/; SameSite=Lax")
+            self.send_header("Location", nxt)
+            self.end_headers()
+            return
         if not self.authed():
             return self.reply(401, {"detail": "Authentication credentials were not provided."})
         m = re.match(r"^/api/v1/operations/([0-9a-f-]+)/cancel/$", self.path)

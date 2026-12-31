@@ -6,6 +6,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurumworks.webvirtcloud.data.ApiException
 import com.aurumworks.webvirtcloud.data.Backup
+import com.aurumworks.webvirtcloud.data.ComputeSummary
+import com.aurumworks.webvirtcloud.data.InterfaceInfo
+import com.aurumworks.webvirtcloud.data.NetworkInfo
+import com.aurumworks.webvirtcloud.data.StorageDetail
+import com.aurumworks.webvirtcloud.data.StoragePool
 import com.aurumworks.webvirtcloud.data.InstanceDetail
 import com.aurumworks.webvirtcloud.data.InstanceSummary
 import com.aurumworks.webvirtcloud.data.Job
@@ -31,6 +36,26 @@ data class AlertsState(
     val error: String? = null,
 )
 
+data class ComputesState(
+    val computes: List<ComputeSummary> = emptyList(),
+    val forbidden: Boolean = false,
+    val loaded: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+data class ComputeDetailState(
+    val storages: List<StoragePool> = emptyList(),
+    val networks: List<NetworkInfo> = emptyList(),
+    val interfaces: List<InterfaceInfo> = emptyList(),
+    val storageDetails: Map<String, StorageDetail> = emptyMap(),
+    val loadingStorage: String? = null,
+    val loading: Boolean = false,
+    val loaded: Boolean = false,
+    val forbidden: Boolean = false,
+    val error: String? = null,
+)
+
 class WvcViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("wvc_prefs", Context.MODE_PRIVATE)
 
@@ -47,15 +72,21 @@ class WvcViewModel(app: Application) : AndroidViewModel(app) {
     val error = MutableStateFlow<String?>(null)
     val message = MutableStateFlow<String?>(null)
     val selectedId = MutableStateFlow<Int?>(null)
-    val showAlerts = MutableStateFlow(false)
+    val tab = MutableStateFlow("vms")
     val consoleTarget = MutableStateFlow<InstanceSummary?>(null)
     val alerts = MutableStateFlow(AlertsState())
+    val computes = MutableStateFlow(ComputesState())
+    val computeDetails = MutableStateFlow<Map<Int, ComputeDetailState>>(emptyMap())
+    val selectedComputeId = MutableStateFlow<Int?>(null)
 
     init {
         viewModelScope.launch {
             while (isActive) {
                 delay(15_000)
-                if (loaded.value && selectedId.value == null && !showSetup.value && !loading.value && !refreshing.value) {
+                if (loaded.value && selectedId.value == null && selectedComputeId.value == null &&
+                    !showSetup.value && consoleTarget.value == null && tab.value == "vms" &&
+                    !loading.value && !refreshing.value
+                ) {
                     refresh(silent = true)
                 }
             }
@@ -84,7 +115,10 @@ class WvcViewModel(app: Application) : AndroidViewModel(app) {
                 details.value = emptyMap()
                 instances.value = emptyList()
                 alerts.value = AlertsState()
-                showAlerts.value = false
+                tab.value = "vms"
+                computes.value = ComputesState()
+                computeDetails.value = emptyMap()
+                selectedComputeId.value = null
                 consoleTarget.value = null
                 showSetup.value = false
                 onSuccess()
@@ -106,10 +140,92 @@ class WvcViewModel(app: Application) : AndroidViewModel(app) {
         loaded.value = false
         selectedId.value = null
         showSetup.value = false
-        showAlerts.value = false
+        tab.value = "vms"
         consoleTarget.value = null
         alerts.value = AlertsState()
+        computes.value = ComputesState()
+        computeDetails.value = emptyMap()
+        selectedComputeId.value = null
         error.value = null
+    }
+
+    fun loadComputes() {
+        if (computes.value.loading) return
+        viewModelScope.launch {
+            val c = client() ?: return@launch
+            computes.value = computes.value.copy(loading = true, error = null)
+            try {
+                val list = c.computes()
+                computes.value = ComputesState(computes = list, loaded = true, loading = false)
+            } catch (e: ApiException) {
+                if (e.status == 403) {
+                    computes.value = ComputesState(forbidden = true, loaded = true, loading = false)
+                } else {
+                    computes.value = computes.value.copy(loading = false, error = friendly(e))
+                }
+            } catch (e: Throwable) {
+                computes.value = computes.value.copy(loading = false, error = friendly(e))
+            }
+        }
+    }
+
+    fun openCompute(id: Int) {
+        selectedComputeId.value = id
+        loadComputeDetail(id)
+    }
+
+    fun closeCompute() {
+        selectedComputeId.value = null
+    }
+
+    private fun updateCompute(id: Int, transform: (ComputeDetailState) -> ComputeDetailState) {
+        computeDetails.value = computeDetails.value +
+            (id to transform(computeDetails.value[id] ?: ComputeDetailState()))
+    }
+
+    fun loadComputeDetail(id: Int, force: Boolean = false) {
+        val cur = computeDetails.value[id]
+        if (cur?.loading == true) return
+        if (!force && cur?.loaded == true) return
+        viewModelScope.launch {
+            updateCompute(id) { it.copy(loading = true, error = null) }
+            val c = client() ?: return@launch
+            val storagesRes = runCatching { c.computeStorages(id) }
+            val networksRes = runCatching { c.computeNetworks(id) }
+            val interfacesRes = runCatching { c.computeInterfaces(id) }
+            val results = listOf(storagesRes, networksRes, interfacesRes)
+            val forbidden = results.any { (it.exceptionOrNull() as? ApiException)?.status == 403 }
+            val err = results.mapNotNull { it.exceptionOrNull() }
+                .firstOrNull { (it as? ApiException)?.status != 403 }
+            updateCompute(id) {
+                it.copy(
+                    storages = storagesRes.getOrNull() ?: it.storages,
+                    networks = networksRes.getOrNull() ?: it.networks,
+                    interfaces = interfacesRes.getOrNull() ?: it.interfaces,
+                    loading = false,
+                    loaded = true,
+                    forbidden = forbidden,
+                    error = err?.let { e -> friendly(e) },
+                )
+            }
+        }
+    }
+
+    fun loadStorageDetail(computeId: Int, pool: String) {
+        val cur = computeDetails.value[computeId]
+        if (cur?.storageDetails?.containsKey(pool) == true || cur?.loadingStorage == pool) return
+        viewModelScope.launch {
+            updateCompute(computeId) { it.copy(loadingStorage = pool) }
+            try {
+                val d = client()?.storageDetail(computeId, pool) ?: return@launch
+                updateCompute(computeId) {
+                    it.copy(storageDetails = it.storageDetails + (pool to d), loadingStorage = null)
+                }
+            } catch (e: Throwable) {
+                updateCompute(computeId) { it.copy(loadingStorage = null) }
+                message.value = friendly(e)
+            }
+        }
     }
 
     fun openConsole(inst: InstanceSummary) {
