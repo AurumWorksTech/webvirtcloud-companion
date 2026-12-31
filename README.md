@@ -38,7 +38,7 @@ Requirements: JDK 17, Android SDK platform 35 and build-tools 35.0.0.
     echo "sdk.dir=$ANDROID_HOME" > local.properties
     ./gradlew testDebugUnitTest assembleDebug
 
-Release build (needs a signing key, otherwise falls back to the debug key):
+Release build (requires signing config; see below):
 
     # ~/.gradle/gradle.properties (or -P flags):
     # WVC_STORE_FILE=/path/to/release.jks
@@ -47,7 +47,9 @@ Release build (needs a signing key, otherwise falls back to the debug key):
     # WVC_KEY_PASSWORD=...
     ./gradlew assembleRelease
 
-The APK lands in `app/build/outputs/apk/release/app-release.apk`.
+The APK lands in `app/build/outputs/apk/release/app-release.apk`. If any of the four signing
+properties is missing, `assembleRelease` fails with an error instead of producing an unsigned or
+debug-signed APK.
 
 ## Install with Obtainium
 

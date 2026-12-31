@@ -31,10 +31,32 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Never fall back to the debug key for releases: a debug-signed release cannot
+            // update an installed release build, and must not be published.
             signingConfig = if (project.hasProperty("WVC_STORE_FILE")) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                null
+            }
+        }
+    }
+
+    val signingProps = listOf("WVC_STORE_FILE", "WVC_STORE_PASSWORD", "WVC_KEY_ALIAS", "WVC_KEY_PASSWORD")
+    val missingSigningProps = signingProps.filter { !project.hasProperty(it) }
+    if (missingSigningProps.isNotEmpty()) {
+        // Fail only when a release artifact is actually being built; debug/test tasks stay usable
+        // on machines without the release keystore.
+        tasks.matching {
+            it.name == "assembleRelease" || it.name == "bundleRelease" ||
+                it.name == "packageRelease" || it.name == "packageReleaseBundle" ||
+                it.name == "validateSigningRelease"
+        }.configureEach {
+            doFirst {
+                throw GradleException(
+                    "Release signing is not configured: missing ${missingSigningProps.joinToString(", ")} " +
+                        "in ~/.gradle/gradle.properties (or pass them with -P). " +
+                        "Refusing to build an unsigned or debug-signed release."
+                )
             }
         }
     }
