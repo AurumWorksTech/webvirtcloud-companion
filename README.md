@@ -1,0 +1,61 @@
+# WebVirtCloud Companion
+
+Android companion app for [WebVirtCloud](https://github.com/retspen/webvirtcloud): see your libvirt
+VMs and control their power from your phone.
+
+Built with Kotlin + Jetpack Compose. Talks to the WebVirtCloud REST API (`/api/v1/`) with an API token
+(`Authorization: Token wvc_...`).
+
+## Features (v0.1.0)
+
+- Connect to any panel with its URL + an API token (Profile → API Tokens on the WebVirtCloud web UI)
+- VM list with live state, vCPU / RAM, primary IPv4, tags and a search box
+- VM detail: state, vCPU, RAM, arch/machine, UUID, autostart, guest agent, title/description,
+  disks (bus/format/size/used) and NICs (MAC/network/link state/IPv4/IPv6)
+- Power actions, matching WebVirtCloud's state rules: Start, Shut down, Reboot, Force off,
+  Suspend, Resume — destructive ones ask for confirmation first
+- Auto-refresh (list every 15 s, open VM every 5 s) and pull-free manual refresh
+- Open the VM's noVNC web console in the browser
+- Dark UI, adaptive icon, minSdk 26
+
+## Screenshots
+
+![VM list](docs/screenshot-list.png)
+![VM detail](docs/screenshot-detail.png)
+
+## Build
+
+Requirements: JDK 17, Android SDK platform 35 and build-tools 35.0.0.
+
+    echo "sdk.dir=$ANDROID_HOME" > local.properties
+    ./gradlew testDebugUnitTest assembleDebug
+
+Release build (needs a signing key, otherwise falls back to the debug key):
+
+    # ~/.gradle/gradle.properties (or -P flags):
+    # WVC_STORE_FILE=/path/to/release.jks
+    # WVC_STORE_PASSWORD=...
+    # WVC_KEY_ALIAS=webvirtcloud
+    # WVC_KEY_PASSWORD=...
+    ./gradlew assembleRelease
+
+The APK lands in `app/build/outputs/apk/release/app-release.apk`.
+
+## Install with Obtainium
+
+1. Add this repo's URL in Obtainium (`https://github.com/AurumWorksTech/webvirtcloud-companion`).
+2. Obtainium picks the APK attached to the latest GitHub release.
+3. Open the app, enter your panel URL (e.g. `https://kvm.example.com`) and an API token.
+   Create the token on the panel under **Profile → API Tokens**; it is shown once and starts with `wvc_`.
+
+## Notes / limitations
+
+- The API token is kept in the app's private SharedPreferences (not synced, backup disabled).
+- Cleartext (`http://`) server URLs are allowed so plain-LAN panels work; prefer HTTPS.
+- Creating/deleting VMs, snapshots, storage and network management are not in the app yet.
+- The web console button opens the panel's noVNC page in your browser, which needs a logged-in
+  browser session.
+
+## Development
+
+    tools/mock_wvc.py 8787   # tiny fake panel API for testing (token: testtoken)
